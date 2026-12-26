@@ -55,12 +55,15 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The user closed the app from the recent apps screen. Stop playback
+        // and the service so the notification is removed too. While the app is
+        // only in the background (for example, the Home button), this is not
+        // called and the notification stays.
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            // Nothing is playing, so the service does not need to stay alive.
-            stopSelf()
-        }
-        // If music is playing, keep the service (and its notification) running.
+        player?.stop()
+        player?.clearMediaItems()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
