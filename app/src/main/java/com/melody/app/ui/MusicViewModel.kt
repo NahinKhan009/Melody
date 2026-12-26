@@ -2,6 +2,7 @@ package com.melody.app.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -56,8 +57,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val context = application.applicationContext
     private val repository = MusicRepository(context)
+    private val preferences =
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(MusicUiState())
+    private val _state = MutableStateFlow(MusicUiState(sort = loadSort()))
     val state: StateFlow<MusicUiState> = _state.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -129,6 +132,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSort(sort: SongSort) {
         _state.update { it.copy(sort = sort) }
+        preferences.edit().putString(KEY_SORT, sort.name).apply()
+    }
+
+    /** Reads the saved sort order. Falls back to title order if it is missing. */
+    private fun loadSort(): SongSort {
+        val saved = preferences.getString(KEY_SORT, null)
+        return SongSort.entries.firstOrNull { it.name == saved } ?: SongSort.TITLE
     }
 
     // ---------------------------------------------------------------------
@@ -410,5 +420,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val TAG = "MusicViewModel"
         const val RESTART_THRESHOLD_MS = 3_000L
+        const val PREFERENCES_NAME = "melody_preferences"
+        const val KEY_SORT = "song_sort"
     }
 }
