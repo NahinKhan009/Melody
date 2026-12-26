@@ -2,9 +2,11 @@ package com.melody.app.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import androidx.core.app.NotificationManagerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.melody.app.MainActivity
@@ -54,25 +56,54 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            // The system restarted the service after it killed the app process
+            // (for example after the app was swiped away while paused). No
+            // playback is loaded, so remove any leftover notification and stop.
+            shutdown()
+            return START_NOT_STICKY
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // The user closed the app from the recent apps screen. Stop playback
-        // and the service so the notification is removed too. While the app is
-        // only in the background (for example, the Home button), this is not
-        // called and the notification stays.
-        val player = mediaSession?.player
-        player?.stop()
-        player?.clearMediaItems()
-        stopSelf()
+        // The user closed the app from the recent apps screen. Stop playback,
+        // release the session, and remove the notification in every state,
+        // including when the player is paused.
+        shutdown()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         SleepTimer.unbind()
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        val session = mediaSession
         mediaSession = null
+        if (session != null) {
+            session.player.release()
+            session.release()
+        }
+        removeNotification()
         super.onDestroy()
+    }
+
+    /** Releases the player and session, removes the notification, and stops the service. */
+    private fun shutdown() {
+        val session = mediaSession
+        mediaSession = null
+        if (session != null) {
+            session.player.stop()
+            session.player.clearMediaItems()
+            session.player.release()
+            session.release()
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        removeNotification()
+        stopSelf()
+    }
+
+    private fun removeNotification() {
+        NotificationManagerCompat.from(this)
+            .cancel(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID)
     }
 }
