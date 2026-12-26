@@ -187,7 +187,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = _state.value
         val songsById = snapshot.songs.associateBy { it.id }
 
+        // While paused the service clears the player queue to remove the
+        // notification. Keep showing the last song and queue in that case.
         val count = player.mediaItemCount
+        val keepPausedState = count == 0 && snapshot.playlist.isNotEmpty()
+        if (keepPausedState) {
+            _state.update { old ->
+                old.copy(
+                    isPlaying = false,
+                    playbackState = player.playbackState,
+                    sleepTimerMinutes = SleepTimer.activeMinutes,
+                    sleepRemainingMs = SleepTimer.remainingMs()
+                )
+            }
+            return
+        }
+
         val playlist = ArrayList<Song>(count)
         for (index in 0 until count) {
             val id = player.getMediaItemAt(index).mediaId.toLongOrNull() ?: continue
@@ -226,18 +241,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val previous = _state.value
                     val remaining = SleepTimer.remainingMs()
                     val timerJustFinished = previous.sleepRemainingMs != null && remaining == null
+                    // The queue is empty while paused, so keep the last position.
+                    val keepPosition = player.mediaItemCount == 0 && previous.currentSong != null
 
                     _state.update { old ->
-                        old.copy(
-                            isPlaying = player.playWhenReady &&
-                                player.playbackState != Player.STATE_ENDED,
-                            playbackState = player.playbackState,
-                            positionMs = player.currentPosition.coerceAtLeast(0L),
-                            durationMs = player.duration.takeIf { it > 0L } ?: old.durationMs,
-                            bufferedMs = player.bufferedPosition.coerceAtLeast(0L),
-                            sleepTimerMinutes = SleepTimer.activeMinutes,
-                            sleepRemainingMs = remaining
-                        )
+                        if (keepPosition) {
+                            old.copy(
+                                isPlaying = false,
+                                playbackState = player.playbackState,
+                                sleepTimerMinutes = SleepTimer.activeMinutes,
+                                sleepRemainingMs = remaining
+                            )
+                        } else {
+                            old.copy(
+                                isPlaying = player.playWhenReady &&
+                                    player.playbackState != Player.STATE_ENDED,
+                                playbackState = player.playbackState,
+                                positionMs = player.currentPosition.coerceAtLeast(0L),
+                                durationMs = player.duration.takeIf { it > 0L } ?: old.durationMs,
+                                bufferedMs = player.bufferedPosition.coerceAtLeast(0L),
+                                sleepTimerMinutes = SleepTimer.activeMinutes,
+                                sleepRemainingMs = remaining
+                            )
+                        }
                     }
 
                     if (timerJustFinished) {
@@ -334,12 +360,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             player.playWhenReady -> player.pause()
-            player.mediaItemCount > 0 -> player.play()
+            else -> {
+                if (player.mediaItemCount == 0 && !restorePausedPlayer(player)) return
+                player.play()
+            }
         }
     }
 
     fun next() {
         val player = controller ?: return
+        if (player.mediaItemCount == 0) {
+            val count = _state.value.playlist.size
+            if (count == 0) return
+            val nextIndex = (_state.value.currentIndex + 1) % count
+            if (restorePausedPlayer(player, nextIndex)) player.play()
+            return
+        }
         val count = player.mediaItemCount
         if (count == 0) return
         if (_state.value.mode == PlayerMode.REPEAT_ONE) {
@@ -354,6 +390,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previous() {
         val player = controller ?: return
+        if (player.mediaItemCount == 0) {
+            val count = _state.value.playlist.size
+            if (count == 0) return
+            val prevIndex = (_state.value.currentIndex - 1 + count) % count
+            if (restorePausedPlayer(player, prevIndex)) player.play()
+            return
+        }
         val count = player.mediaItemCount
         if (count == 0) return
         when {
@@ -367,6 +410,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             player.hasPreviousMediaItem() -> player.seekToPreviousMediaItem()
             else -> player.seekToDefaultPosition(count - 1)
         }
+    }
+
+    /**
+     * Loads the saved queue again when the player was cleared on pause.
+     * Returns false when there is nothing to restore.
+     */
+    private fun restorePausedPlayer(
+        player: MediaController,
+        index: Int = _state.value.currentIndex,
+        positionMs: Long = _state.value.positionMs
+    ): Boolean {
+        if (player.mediaItemCount > 0) return true
+        val snapshot = _state.value
+        if (snapshot.playlist.isEmpty()) return false
+        val safeIndex = index.coerceIn(0, snapshot.playlist.size - 1)
+        applyMode(player, snapshot.mode)
+        player.setMediaItems(snapshot.playlist.map { it.toMediaItem() }, safeIndex, positionMs.coerceAtLeast(0L))
+        player.prepare()
+        return true
     }
 
     fun seekTo(positionMs: Long) {
