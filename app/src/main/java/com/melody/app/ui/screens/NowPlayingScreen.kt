@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +55,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
@@ -157,64 +157,65 @@ fun NowPlayingScreen(
                     Spacer(Modifier.width(44.dp))
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Cover art
+                // Cover art: small so the controls always fit on screen.
                 SongArtwork(
                     artworkUri = song.artworkUri,
                     seed = song.id,
                     modifier = Modifier
-                        .widthIn(max = 350.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
+                        .size(64.dp)
                         .shadow(
-                            elevation = 24.dp,
-                            shape = RoundedCornerShape(28.dp),
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(14.dp),
                             clip = false
                         ),
-                    shape = RoundedCornerShape(28.dp),
-                    iconSize = 76.dp
+                    shape = RoundedCornerShape(14.dp),
+                    iconSize = 26.dp
                 )
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Song details
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MelodyText,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    text = song.artist ?: "Unknown artist",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MelodyMuted,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (song.album != null) {
-                    Spacer(Modifier.height(3.dp))
+                // Song details: fixed height and scrollable, so long names never
+                // push the controls off the screen.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 104.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
-                        text = song.album,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MelodyMuted.copy(alpha = 0.8f),
+                        text = song.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MelodyText,
                         textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Text(
+                        text = song.artist ?: "Unknown artist",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MelodyMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (song.album != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = song.album,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MelodyMuted.copy(alpha = 0.8f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(10.dp))
 
                 // Seek bar
                 Slider(
