@@ -9,9 +9,9 @@ Melody is an offline music player for Android. It plays the audio files stored o
 - Search songs by title, artist, or album name.
 - Rescan the device when new music is added.
 - Play, pause, next, previous, and seek.
-- Shuffle and repeat: off, all, or one.
+- Playback mode button on Now Playing. It cycles through Repeat all (default), Repeat one, and Shuffle.
+- Repeat all loops the playlist in the current sort order. Repeat one loops the current song. Shuffle loops one shuffled list kept inside the player.
 - Full Now Playing screen with album art, song details, seek bar, and controls.
-- Queue panel: see the current list and jump to any song.
 - Sleep timer and playback speed control.
 - Mini player at the bottom of the library and search screens.
 - Background playback through a foreground media service.
@@ -19,7 +19,7 @@ Melody is an offline music player for Android. It plays the audio files stored o
 - Headset and Bluetooth media buttons, audio focus handling, and automatic pause when headphones are unplugged.
 - Album art when the device provides it. Otherwise, a gradient placeholder is shown.
 
-Not included in this version: playlists, favorites, "Play next", "Add to queue", album pages, artist pages, and streaming.
+Not included in this version: playlists, favorites, "Play next", a visible queue list, album pages, artist pages, and streaming.
 
 ## Requirements
 
@@ -96,9 +96,9 @@ app/src/main/java/com/melody/app/
     PlaybackService.kt         MediaSessionService and ExoPlayer
     SleepTimer.kt              Process-wide sleep timer
   ui/
-    MelodyApp.kt               Root navigation, permissions, mini player, queue sheet
-    MusicViewModel.kt          Library, player connection, and UI state
-    components/                Song artwork, song row, mini player, queue sheet
+    MelodyApp.kt               Root navigation, permissions, mini player
+    MusicViewModel.kt          Library, player connection, playback modes, and UI state
+    components/                Song artwork, song row, mini player, bottom sheet
     screens/                   Permission, Library, Search, Now Playing
     theme/                     Dark Material 3 theme
   util/                        Formatters and permission helpers
@@ -110,5 +110,6 @@ app/src/test/                  Unit tests for formatting, sorting, and search
 
 - The app reads the media library through `MediaStore`. Direct file paths are not used.
 - Only files that Android marks as music are listed. Ringtones, alarm sounds, and notification sounds are not included.
+- The Shuffle button on the library makes a new shuffled list and plays its first song. The shuffled list stays inside the player.
 - Album art is loaded from Android's album art provider. If the provider has no image for a song, the app shows a placeholder.
 - The debug APK is signed with the debug key. It is for testing, not for store release.

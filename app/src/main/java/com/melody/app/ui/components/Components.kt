@@ -219,7 +219,7 @@ fun ControlPill(
     }
 }
 
-/** The shared rounded bottom sheet style used by the queue, speed, and timer panels. */
+/** The shared rounded bottom sheet style used by the speed and timer panels. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MelodyBottomSheet(

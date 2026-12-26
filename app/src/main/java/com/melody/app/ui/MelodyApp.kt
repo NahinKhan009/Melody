@@ -18,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,14 +26,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.Player
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.melody.app.data.sortSongs
 import com.melody.app.ui.components.MiniPlayer
-import com.melody.app.ui.components.QueueSheet
 import com.melody.app.ui.screens.LibraryScreen
 import com.melody.app.ui.screens.NowPlayingScreen
 import com.melody.app.ui.screens.PermissionScreen
@@ -49,7 +46,7 @@ private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_SEARCH = "search"
 private const val ROUTE_NOW_PLAYING = "now_playing"
 
-/** Root of the app: handles permissions, navigation, the mini player, and the queue sheet. */
+/** Root of the app: handles permissions, navigation, and the mini player. */
 @Composable
 fun MelodyApp(viewModel: MusicViewModel = viewModel()) {
     val context = LocalContext.current
@@ -130,12 +127,8 @@ fun MelodyApp(viewModel: MusicViewModel = viewModel()) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    var showQueue by rememberSaveable { mutableStateOf(false) }
     val currentSong = state.currentSong
-    val canSkipNextFromBar = state.currentIndex >= 0 && (
-        state.currentIndex < state.queue.lastIndex ||
-            state.repeatMode == Player.REPEAT_MODE_ALL
-        )
+    val canSkipNextFromBar = state.currentIndex >= 0
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -207,24 +200,12 @@ fun MelodyApp(viewModel: MusicViewModel = viewModel()) {
                     onNext = viewModel::next,
                     onPrevious = viewModel::previous,
                     onSeek = viewModel::seekTo,
-                    onToggleShuffle = viewModel::toggleShuffle,
-                    onCycleRepeat = viewModel::cycleRepeatMode,
+                    onCyclePlaybackMode = viewModel::cyclePlaybackMode,
                     onSetSpeed = viewModel::setPlaybackSpeed,
-                    onSetSleepTimer = viewModel::setSleepTimer,
-                    onOpenQueue = { showQueue = true }
+                    onSetSleepTimer = viewModel::setSleepTimer
                 )
             }
         }
     }
 
-    if (showQueue) {
-        QueueSheet(
-            state = state,
-            onDismiss = { showQueue = false },
-            onSelect = { index ->
-                viewModel.playQueueItem(index)
-                showQueue = false
-            }
-        )
-    }
 }

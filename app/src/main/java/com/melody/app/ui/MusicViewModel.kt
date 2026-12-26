@@ -18,6 +18,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.melody.app.data.MusicRepository
 import com.melody.app.data.Song
 import com.melody.app.data.SongSort
+import com.melody.app.data.sortSongs
 import com.melody.app.playback.PlaybackService
 import com.melody.app.playback.SleepTimer
 import com.melody.app.util.hasAudioPermission
@@ -32,6 +33,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** How the player moves through the playlist. */
+enum class PlayerMode(val label: String) {
+    REPEAT_ALL("Repeat all"),
+    REPEAT_ONE("Repeat one"),
+    SHUFFLE("Shuffle")
+}
+
 /** Everything the screens need to show the library and the player. */
 data class MusicUiState(
     val songs: List<Song> = emptyList(),
@@ -44,10 +52,9 @@ data class MusicUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedMs: Long = 0L,
-    val shuffle: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val mode: PlayerMode = PlayerMode.REPEAT_ALL,
     val playbackSpeed: Float = 1f,
-    val queue: List<Song> = emptyList(),
+    val playlist: List<Song> = emptyList(),
     val currentIndex: Int = -1,
     val sleepTimerMinutes: Int? = null,
     val sleepRemainingMs: Long? = null
@@ -107,7 +114,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val loaded = repository.loadSongs()
                 _state.update { it.copy(songs = loaded, isLoading = false, scanError = null) }
-                // The player may already hold a queue (for example after the
+                // The player may already hold a playlist (for example after the
                 // activity was recreated). Map it to the freshly loaded songs.
                 controller?.let { sync(it) }
             } catch (error: SecurityException) {
@@ -158,6 +165,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                 val actions = pendingActions.toList()
                 pendingActions.clear()
+                applyMode(connected, _state.value.mode)
                 actions.forEach { action -> action(connected) }
                 sync(connected)
             } catch (error: Exception) {
@@ -180,16 +188,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val songsById = snapshot.songs.associateBy { it.id }
 
         val count = player.mediaItemCount
-        val queue = ArrayList<Song>(count)
+        val playlist = ArrayList<Song>(count)
         for (index in 0 until count) {
             val id = player.getMediaItemAt(index).mediaId.toLongOrNull() ?: continue
-            songsById[id]?.let { queue.add(it) }
+            songsById[id]?.let { playlist.add(it) }
         }
 
         val currentId = player.currentMediaItem?.mediaId?.toLongOrNull()
         val current = currentId?.let { songsById[it] }
             ?: snapshot.currentSong?.takeIf { it.id == currentId }
-        val currentIndex = current?.let { song -> queue.indexOfFirst { it.id == song.id } } ?: -1
+        val currentIndex = current?.let { song -> playlist.indexOfFirst { it.id == song.id } } ?: -1
         val duration = player.duration.takeIf { it > 0L } ?: current?.durationMs ?: 0L
         val isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
 
@@ -201,10 +209,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 durationMs = duration,
                 bufferedMs = player.bufferedPosition.coerceAtLeast(0L),
-                shuffle = player.shuffleModeEnabled,
-                repeatMode = player.repeatMode,
                 playbackSpeed = player.playbackParameters.speed,
-                queue = queue,
+                playlist = playlist,
                 currentIndex = currentIndex,
                 sleepTimerMinutes = SleepTimer.activeMinutes,
                 sleepRemainingMs = SleepTimer.remainingMs()
@@ -270,35 +276,53 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // Playback commands
     // ---------------------------------------------------------------------
 
-    /** Plays [song] with [list] as the queue, starting at that song. */
+    /**
+     * Plays [song] using [list] as the playlist.
+     * In Shuffle mode, a new shuffled list starts with [song] first.
+     */
     fun playSong(song: Song, list: List<Song>) {
         if (!canStartPlayback()) return
-
-        val queue = list.toMutableList()
-        var index = queue.indexOfFirst { it.id == song.id }
-        if (index < 0) {
-            queue.add(0, song)
-            index = 0
+        val mode = _state.value.mode
+        val playlist: List<Song>
+        val startIndex: Int
+        if (mode == PlayerMode.SHUFFLE) {
+            playlist = listOf(song) + list.filter { it.id != song.id }.shuffled()
+            startIndex = 0
+        } else {
+            val ordered = list.toMutableList()
+            var index = ordered.indexOfFirst { it.id == song.id }
+            if (index < 0) {
+                ordered.add(0, song)
+                index = 0
+            }
+            playlist = ordered
+            startIndex = index
         }
 
         runWhenConnected {
-            setMediaItems(queue.map { it.toMediaItem() }, index, 0L)
+            applyMode(this, mode)
+            setMediaItems(playlist.map { it.toMediaItem() }, startIndex, 0L)
             prepare()
             play()
         }
     }
 
-    /** Plays all [songs] from the start, or in shuffle mode. */
+    /**
+     * Plays all [songs] from the start in Repeat all mode, or in Shuffle mode
+     * with a new shuffled list that starts with the first shuffled song.
+     */
     fun playAll(songs: List<Song>, shuffle: Boolean = false) {
         if (songs.isEmpty() || !canStartPlayback()) return
-        val startIndex = if (shuffle) songs.indices.random() else 0
+        val mode = if (shuffle) PlayerMode.SHUFFLE else PlayerMode.REPEAT_ALL
+        val playlist = if (shuffle) songs.shuffled() else songs
 
         runWhenConnected {
-            shuffleModeEnabled = shuffle
-            setMediaItems(songs.map { it.toMediaItem() }, startIndex, 0L)
+            applyMode(this, mode)
+            setMediaItems(playlist.map { it.toMediaItem() }, 0, 0L)
             prepare()
             play()
         }
+        _state.update { it.copy(mode = mode) }
     }
 
     fun togglePlayPause() {
@@ -316,24 +340,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun next() {
         val player = controller ?: return
-        when {
-            player.hasNextMediaItem() -> player.seekToNextMediaItem()
-            player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0 ->
-                player.seekToDefaultPosition(0)
-
-            else -> Unit
+        val count = player.mediaItemCount
+        if (count == 0) return
+        if (_state.value.mode == PlayerMode.REPEAT_ONE) {
+            val index = player.currentMediaItemIndex
+            if (index in 0 until count) {
+                player.seekToDefaultPosition((index + 1) % count)
+            }
+        } else if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
         }
     }
 
     fun previous() {
         val player = controller ?: return
+        val count = player.mediaItemCount
+        if (count == 0) return
         when {
             player.currentPosition > RESTART_THRESHOLD_MS -> player.seekTo(0L)
+            _state.value.mode == PlayerMode.REPEAT_ONE -> {
+                val index = player.currentMediaItemIndex
+                if (index in 0 until count) {
+                    player.seekToDefaultPosition((index - 1 + count) % count)
+                }
+            }
             player.hasPreviousMediaItem() -> player.seekToPreviousMediaItem()
-            player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0 ->
-                player.seekToDefaultPosition(player.mediaItemCount - 1)
-
-            else -> player.seekTo(0L)
+            else -> player.seekToDefaultPosition(count - 1)
         }
     }
 
@@ -345,22 +377,89 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(positionMs = target) }
     }
 
-    fun toggleShuffle() {
-        val player = controller ?: return
-        val nextValue = !player.shuffleModeEnabled
-        player.shuffleModeEnabled = nextValue
-        _state.update { it.copy(shuffle = nextValue) }
+    /** Switches Repeat all -> Repeat one -> Shuffle -> Repeat all. */
+    fun cyclePlaybackMode() {
+        val next = when (_state.value.mode) {
+            PlayerMode.REPEAT_ALL -> PlayerMode.REPEAT_ONE
+            PlayerMode.REPEAT_ONE -> PlayerMode.SHUFFLE
+            PlayerMode.SHUFFLE -> PlayerMode.REPEAT_ALL
+        }
+        val player = controller
+        if (player == null) {
+            _state.update { it.copy(mode = next) }
+            return
+        }
+
+        val previousMode = _state.value.mode
+        when (next) {
+            PlayerMode.REPEAT_ALL -> {
+                if (previousMode == PlayerMode.SHUFFLE) {
+                    restoreSortedOrder(player)
+                }
+                applyMode(player, next)
+            }
+            PlayerMode.REPEAT_ONE -> applyMode(player, next)
+            PlayerMode.SHUFFLE -> {
+                shuffleCurrentPlaylist(player)
+                applyMode(player, next)
+            }
+        }
+        _state.update { it.copy(mode = next) }
+        sync(player)
     }
 
-    fun cycleRepeatMode() {
-        val player = controller ?: return
-        val nextMode = when (player.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+    /** Sets the player flags for [mode]. The shuffled order is kept in the media items. */
+    private fun applyMode(player: Player, mode: PlayerMode) {
+        player.shuffleModeEnabled = false
+        player.repeatMode = when (mode) {
+            PlayerMode.REPEAT_ONE -> Player.REPEAT_MODE_ONE
+            PlayerMode.REPEAT_ALL, PlayerMode.SHUFFLE -> Player.REPEAT_MODE_ALL
         }
-        player.repeatMode = nextMode
-        _state.update { it.copy(repeatMode = nextMode) }
+    }
+
+    /** Replaces the player list and keeps the current song and position. */
+    private fun reorderPlayer(player: Player, songs: List<Song>, startIndex: Int) {
+        val wasPlaying = player.playWhenReady
+        val position = player.currentPosition.coerceAtLeast(0L)
+        player.setMediaItems(songs.map { it.toMediaItem() }, startIndex, position)
+        player.prepare()
+        if (wasPlaying) player.play()
+    }
+
+    /** Builds one shuffled list for the current playlist. The current song stays first. */
+    private fun shuffleCurrentPlaylist(player: Player) {
+        val playlist = songsInPlayer(player)
+        if (playlist.isEmpty()) return
+        val currentId = player.currentMediaItem?.mediaId?.toLongOrNull()
+        val current = playlist.firstOrNull { it.id == currentId }
+        val rest = playlist.filter { it.id != currentId }.shuffled()
+        val shuffled = buildList {
+            if (current != null) add(current)
+            addAll(rest)
+        }
+        reorderPlayer(player, shuffled, 0)
+    }
+
+    /** Puts the playlist back in the selected sort order at the current song. */
+    private fun restoreSortedOrder(player: Player) {
+        val currentId = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        val playlist = songsInPlayer(player)
+        if (playlist.isEmpty()) return
+        val sorted = sortSongs(playlist, _state.value.sort)
+        val index = sorted.indexOfFirst { it.id == currentId }
+        if (index < 0) return
+        reorderPlayer(player, sorted, index)
+    }
+
+    /** The songs in the player, in the order the player holds them. */
+    private fun songsInPlayer(player: Player): List<Song> {
+        val songsById = _state.value.songs.associateBy { it.id }
+        val result = ArrayList<Song>(player.mediaItemCount)
+        for (index in 0 until player.mediaItemCount) {
+            val id = player.getMediaItemAt(index).mediaId.toLongOrNull() ?: continue
+            songsById[id]?.let { result.add(it) }
+        }
+        return result
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -369,17 +468,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             setPlaybackSpeed(clamped)
         }
         _state.update { it.copy(playbackSpeed = clamped) }
-    }
-
-    fun playQueueItem(index: Int) {
-        val player = controller ?: return
-        if (index !in 0 until player.mediaItemCount) return
-        if (index != player.currentMediaItemIndex) {
-            player.seekToDefaultPosition(index)
-        }
-        if (!player.playWhenReady) {
-            player.play()
-        }
     }
 
     // ---------------------------------------------------------------------

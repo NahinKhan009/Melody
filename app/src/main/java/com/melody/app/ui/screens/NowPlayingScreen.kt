@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -60,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.melody.app.ui.MusicUiState
+import com.melody.app.ui.PlayerMode
 import com.melody.app.ui.components.ControlPill
 import com.melody.app.ui.components.MelodyBottomSheet
 import com.melody.app.ui.components.SongArtwork
@@ -75,9 +75,8 @@ import com.melody.app.util.formatSpeed
 
 private val SpeedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 private val SleepOptions = listOf<Int?>(null, 5, 10, 15, 30, 45, 60)
-private const val RESTART_THRESHOLD_MS = 3_000L
 
-/** Full-screen player with cover art, seek bar, transport controls, speed, and sleep timer. */
+/** Full-screen player with cover art, seek bar, transport controls, playback mode, speed, and sleep timer. */
 @Composable
 fun NowPlayingScreen(
     state: MusicUiState,
@@ -86,11 +85,9 @@ fun NowPlayingScreen(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSeek: (Long) -> Unit,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onCyclePlaybackMode: () -> Unit,
     onSetSpeed: (Float) -> Unit,
-    onSetSleepTimer: (Int?) -> Unit,
-    onOpenQueue: () -> Unit
+    onSetSleepTimer: (Int?) -> Unit
 ) {
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepSheet by rememberSaveable { mutableStateOf(false) }
@@ -118,14 +115,10 @@ fun NowPlayingScreen(
             } else {
                 state.positionMs
             }
-            val canSkipNext = state.currentIndex >= 0 &&
-                (state.currentIndex < state.queue.lastIndex ||
-                    state.repeatMode == Player.REPEAT_MODE_ALL)
-            val canSkipPrevious = state.currentIndex >= 0 && (
-                state.positionMs > RESTART_THRESHOLD_MS ||
-                    state.currentIndex > 0 ||
-                    state.repeatMode == Player.REPEAT_MODE_ALL
-                )
+            // Every playback mode loops, so Next and Previous always work
+            // while a playlist is loaded.
+            val canSkipNext = state.currentIndex >= 0
+            val canSkipPrevious = state.currentIndex >= 0
 
             Column(
                 modifier = Modifier
@@ -263,22 +256,9 @@ fun NowPlayingScreen(
                 // Transport controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onToggleShuffle,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = if (state.shuffle) "Shuffle on" else "Shuffle off",
-                            tint = if (state.shuffle) MelodyPrimary else MelodyMuted,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    Spacer(Modifier.weight(1f))
-
                     IconButton(
                         onClick = onPrevious,
                         enabled = canSkipPrevious,
@@ -343,38 +323,27 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(38.dp)
                         )
                     }
-
-                    Spacer(Modifier.weight(1f))
-
-                    IconButton(
-                        onClick = onCycleRepeat,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        val repeatDescription = when (state.repeatMode) {
-                            Player.REPEAT_MODE_ALL -> "Repeat all"
-                            Player.REPEAT_MODE_ONE -> "Repeat one"
-                            else -> "Repeat off"
-                        }
-                        Icon(
-                            imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
-                                Icons.Rounded.RepeatOne
-                            } else {
-                                Icons.Rounded.Repeat
-                            },
-                            contentDescription = repeatDescription,
-                            tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) {
-                                MelodyMuted
-                            } else {
-                                MelodyPrimary
-                            },
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
                 }
 
                 Spacer(Modifier.height(22.dp))
 
-                // Speed, sleep timer, and queue
+                // Playback mode: Repeat all, Repeat one, or Shuffle
+                val modeIcon = when (state.mode) {
+                    PlayerMode.REPEAT_ALL -> Icons.Rounded.Repeat
+                    PlayerMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
+                    PlayerMode.SHUFFLE -> Icons.Rounded.Shuffle
+                }
+                ControlPill(
+                    icon = modeIcon,
+                    label = state.mode.label,
+                    onClick = onCyclePlaybackMode,
+                    modifier = Modifier.fillMaxWidth(),
+                    active = true
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                // Speed and sleep timer
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -391,12 +360,6 @@ fun NowPlayingScreen(
                         onClick = { showSleepSheet = true },
                         modifier = Modifier.weight(1f),
                         active = state.sleepRemainingMs != null
-                    )
-                    ControlPill(
-                        icon = Icons.Rounded.QueueMusic,
-                        label = "Queue",
-                        onClick = onOpenQueue,
-                        modifier = Modifier.weight(1f)
                     )
                 }
             }
